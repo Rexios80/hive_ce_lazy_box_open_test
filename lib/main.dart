@@ -1,122 +1,268 @@
 import 'package:flutter/material.dart';
+import 'package:hive_ce/hive.dart';
+import 'package:path/path.dart' as path;
+import 'dart:io';
+import 'package:path_provider/path_provider.dart';
 
 void main() {
-  runApp(const MyApp());
+  runApp(const HiveLazyBoxTestApp());
 }
 
-class MyApp extends StatelessWidget {
-  const MyApp({super.key});
-
-  // This widget is the root of your application.
-  @override
-  Widget build(BuildContext context) {
-    return MaterialApp(
-      title: 'Flutter Demo',
-      theme: ThemeData(
-        // This is the theme of your application.
-        //
-        // TRY THIS: Try running your application with "flutter run". You'll see
-        // the application has a purple toolbar. Then, without quitting the app,
-        // try changing the seedColor in the colorScheme below to Colors.green
-        // and then invoke "hot reload" (save your changes or press the "hot
-        // reload" button in a Flutter-supported IDE, or press "r" if you used
-        // the command line to start the app).
-        //
-        // Notice that the counter didn't reset back to zero; the application
-        // state is not lost during the reload. To reset the state, use hot
-        // restart instead.
-        //
-        // This works for code too, not just values: Most code changes can be
-        // tested with just a hot reload.
-        colorScheme: ColorScheme.fromSeed(seedColor: Colors.deepPurple),
-      ),
-      home: const MyHomePage(title: 'Flutter Demo Home Page'),
-    );
-  }
-}
-
-class MyHomePage extends StatefulWidget {
-  const MyHomePage({super.key, required this.title});
-
-  // This widget is the home page of your application. It is stateful, meaning
-  // that it has a State object (defined below) that contains fields that affect
-  // how it looks.
-
-  // This class is the configuration for the state. It holds the values (in this
-  // case the title) provided by the parent (in this case the App widget) and
-  // used by the build method of the State. Fields in a Widget subclass are
-  // always marked "final".
-
-  final String title;
+class HiveLazyBoxTestApp extends StatefulWidget {
+  const HiveLazyBoxTestApp({super.key});
 
   @override
-  State<MyHomePage> createState() => _MyHomePageState();
+  State<HiveLazyBoxTestApp> createState() => _HiveLazyBoxTestAppState();
 }
 
-class _MyHomePageState extends State<MyHomePage> {
-  int _counter = 0;
+class _HiveLazyBoxTestAppState extends State<HiveLazyBoxTestApp> {
+  final List<String> _logs = [];
+  final List<Map<String, dynamic>> _results = [];
+  bool _isRunning = false;
+  late String _testDir;
 
-  void _incrementCounter() {
+  void _addLog(String message) {
     setState(() {
-      // This call to setState tells the Flutter framework that something has
-      // changed in this State, which causes it to rerun the build method below
-      // so that the display can reflect the updated values. If we changed
-      // _counter without calling setState(), then the build method would not be
-      // called again, and so nothing would appear to happen.
-      _counter++;
+      _logs.add(message);
     });
   }
 
   @override
+  void initState() {
+    super.initState();
+    _runTests();
+  }
+
+  Future<void> _runTests() async {
+    setState(() {
+      _isRunning = true;
+    });
+
+    _addLog('\n🚀 TEST FOCUS: LAZYBOX DISK REOPENING TIME\n');
+
+    try {
+      // Use real device/emulator directory
+      final appDocDir = await getApplicationDocumentsDirectory();
+      _testDir = path.join(appDocDir.path, 'hive_simple_test');
+      final dir = Directory(_testDir);
+      if (await dir.exists()) {
+        await dir.delete(recursive: true);
+      }
+      await dir.create(recursive: true);
+
+      // Initialize Hive
+      final hiveDir = Directory(path.join(_testDir, 'hive_storage'));
+      if (!await hiveDir.exists()) {
+        await hiveDir.create(recursive: true);
+      }
+      Hive.init(hiveDir.path);
+      _addLog('📱 Device: ${Platform.operatingSystem}');
+      _addLog('📁 Directory: $_testDir\n');
+
+      // Run all the tests
+      await _testLazyBoxOpenTime(0);
+      await _testLazyBoxOpenTime(1000);
+      await _testLazyBoxOpenTime(10000);
+      await _testLazyBoxOpenTime(20000);
+      await _testLazyBoxOpenTime(30000);
+      await _testLazyBoxOpenTime(40000);
+      await _testLazyBoxOpenTime(50000);
+
+      // Print final comparative table
+      _printComparativeTable();
+
+      // Cleanup
+      await _cleanup();
+    } catch (e) {
+      _addLog('❌ Error during testing: $e');
+    } finally {
+      setState(() {
+        _isRunning = false;
+      });
+    }
+  }
+
+  Future<void> _cleanup() async {
+    try {
+      await Hive.deleteFromDisk();
+    } catch (e) {
+      _addLog('⚠️  Error cleaning up: $e');
+    }
+    final dir = Directory(_testDir);
+    if (await dir.exists()) {
+      await dir.delete(recursive: true);
+    }
+    _addLog('\n✅ TEST COMPLETED');
+  }
+
+  // Generate a unique key
+  String _generateKey(int index) {
+    return 'key_${index.toString().padLeft(6, '0')}';
+  }
+
+  // Generate test value
+  String _generateValue(int index) {
+    return 'Test value $index - performance data for LazyBox on device';
+  }
+
+  // Test function focused only on opening time
+  Future<int> _testLazyBoxOpenTime(int entryCount) async {
+    final lazyBoxName = 'test_open_time_$entryCount';
+
+    // Clear existing box
+    try {
+      await Hive.deleteBoxFromDisk(lazyBoxName);
+    } catch (e) {
+      // Ignore if doesn't exist
+    }
+
+    if (entryCount > 0) {
+      // Pre-generate keys and values
+      _addLog('📝 Preparing $entryCount entries...');
+      final keys = <String>[];
+      final values = <String>[];
+      for (int i = 0; i < entryCount; i++) {
+        keys.add(_generateKey(i));
+        values.add(_generateValue(i));
+      }
+
+      // Create and populate LazyBox with data
+      _addLog('💾 Creating and populating LazyBox...');
+      final lazyBox = await Hive.openLazyBox<String>(lazyBoxName);
+      for (int i = 0; i < entryCount; i++) {
+        await lazyBox.put(keys[i], values[i]);
+      }
+      // COMPLETELY CLOSE LazyBox after populating
+      await lazyBox.close();
+      _addLog('✅ LazyBox created, populated and CLOSED on disk');
+    } else {
+      // Create empty LazyBox and close
+      _addLog('💾 Creating empty LazyBox...');
+      final lazyBox = await Hive.openLazyBox<String>(lazyBoxName);
+      await lazyBox.close();
+      _addLog('✅ Empty LazyBox created and CLOSED on disk');
+    }
+
+    // MEASURE ONLY THE REOPENING TIME OF EXISTING LAZYBOX FROM DISK
+    _addLog(
+      '🔓 REOPENING existing LazyBox with $entryCount entries from disk...',
+    );
+    final stopwatch = Stopwatch()..start();
+    final lazyBox = await Hive.openLazyBox<String>(lazyBoxName);
+    stopwatch.stop();
+    final openTime = stopwatch.elapsedMilliseconds;
+
+    _addLog('   ✅ Reopening from disk: ${openTime}ms');
+    _addLog('   📊 Entries loaded: ${lazyBox.keys.length}');
+    await lazyBox.close();
+
+    // Clean up
+    try {
+      await Hive.deleteBoxFromDisk(lazyBoxName);
+    } catch (e) {
+      _addLog('⚠️  Error cleaning up: $e');
+    }
+
+    _results.add({'entries': entryCount, 'time': openTime});
+    _addLog('📈 RESULT: ${openTime}ms to reopen from disk\n');
+
+    return openTime;
+  }
+
+  void _printComparativeTable() {
+    _addLog('\n' + '=' * 80);
+    _addLog('📊 COMPARATIVE TABLE - LAZYBOX REOPENING TIME');
+    _addLog('=' * 80);
+    _addLog('┌─────────────────┬─────────────────┐');
+    _addLog('│     Entries     │   Time (ms)     │');
+    _addLog('├─────────────────┼─────────────────┤');
+
+    for (final result in _results) {
+      final entries = result['entries'] as int;
+      final time = result['time'] as int;
+
+      // Column formatting
+      final entriesStr = entries == 0 ? 'Empty' : entries.toString();
+      final entriesPadded = entriesStr.padLeft(15);
+      final timePadded = '${time}ms'.padLeft(15);
+
+      _addLog('│$entriesPadded │$timePadded │');
+    }
+
+    _addLog('└─────────────────┴─────────────────┘');
+
+    // Statistical analysis
+    final times = _results.map((r) => r['time'] as int).toList();
+    final minTime = times.reduce((a, b) => a < b ? a : b);
+    final maxTime = times.reduce((a, b) => a > b ? a : b);
+    final avgTime = times.reduce((a, b) => a + b) / times.length;
+
+    _addLog('\n📈 STATISTICAL ANALYSIS:');
+    _addLog('   ⚡ Minimum time: ${minTime}ms');
+    _addLog('   🔥 Maximum time: ${maxTime}ms');
+    _addLog('   📊 Average time: ${avgTime.toStringAsFixed(1)}ms');
+
+    // Efficiency per entry
+    _addLog('\n⚡ EFFICIENCY PER ENTRY:');
+    for (final result in _results) {
+      final entries = result['entries'] as int;
+      final time = result['time'] as int;
+      if (entries > 0) {
+        final efficiency = (time / entries).toStringAsFixed(3);
+        _addLog('   📝 $entries entries: ${efficiency}ms per entry');
+      }
+    }
+
+    _addLog('\n' + '=' * 80);
+  }
+
+  @override
   Widget build(BuildContext context) {
-    // This method is rerun every time setState is called, for instance as done
-    // by the _incrementCounter method above.
-    //
-    // The Flutter framework has been optimized to make rerunning build methods
-    // fast, so that you can just rebuild anything that needs updating rather
-    // than having to individually change instances of widgets.
-    return Scaffold(
-      appBar: AppBar(
-        // TRY THIS: Try changing the color here to a specific color (to
-        // Colors.amber, perhaps?) and trigger a hot reload to see the AppBar
-        // change color while the other colors stay the same.
-        backgroundColor: Theme.of(context).colorScheme.inversePrimary,
-        // Here we take the value from the MyHomePage object that was created by
-        // the App.build method, and use it to set our appbar title.
-        title: Text(widget.title),
-      ),
-      body: Center(
-        // Center is a layout widget. It takes a single child and positions it
-        // in the middle of the parent.
-        child: Column(
-          // Column is also a layout widget. It takes a list of children and
-          // arranges them vertically. By default, it sizes itself to fit its
-          // children horizontally, and tries to be as tall as its parent.
-          //
-          // Column has various properties to control how it sizes itself and
-          // how it positions its children. Here we use mainAxisAlignment to
-          // center the children vertically; the main axis here is the vertical
-          // axis because Columns are vertical (the cross axis would be
-          // horizontal).
-          //
-          // TRY THIS: Invoke "debug painting" (choose the "Toggle Debug Paint"
-          // action in the IDE, or press "p" in the console), to see the
-          // wireframe for each widget.
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: <Widget>[
-            const Text('You have pushed the button this many times:'),
-            Text(
-              '$_counter',
-              style: Theme.of(context).textTheme.headlineMedium,
-            ),
-          ],
+    return MaterialApp(
+      home: Scaffold(
+        appBar: AppBar(
+          title: const Text('Hive LazyBox Performance Test'),
+          backgroundColor: Theme.of(context).colorScheme.inversePrimary,
         ),
+        body: _isRunning
+            ? const Center(
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    CircularProgressIndicator(),
+                    SizedBox(height: 16),
+                    Text('Running performance tests...'),
+                  ],
+                ),
+              )
+            : Padding(
+                padding: const EdgeInsets.all(16.0),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'Test Results:',
+                      style: TextStyle(
+                        fontSize: 18,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                    Expanded(
+                      child: SingleChildScrollView(
+                        child: SelectableText(
+                          _logs.join('\n'),
+                          style: const TextStyle(
+                            fontFamily: 'monospace',
+                            fontSize: 12,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
       ),
-      floatingActionButton: FloatingActionButton(
-        onPressed: _incrementCounter,
-        tooltip: 'Increment',
-        child: const Icon(Icons.add),
-      ), // This trailing comma makes auto-formatting nicer for build methods.
     );
   }
 }
