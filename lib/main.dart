@@ -18,7 +18,9 @@ class HiveLazyBoxTestApp extends StatefulWidget {
 class _HiveLazyBoxTestAppState extends State<HiveLazyBoxTestApp> {
   final List<String> _logs = [];
   final List<Map<String, dynamic>> _results = [];
-  bool _isRunning = false;
+  bool _isWritingData = false;
+  bool _isRunningTests = false;
+  bool _dataWritten = false;
   late String _testDir;
 
   void _addLog(String message) {
@@ -30,15 +32,15 @@ class _HiveLazyBoxTestAppState extends State<HiveLazyBoxTestApp> {
   @override
   void initState() {
     super.initState();
-    _runTests();
+    _writeData();
   }
 
-  Future<void> _runTests() async {
+  Future<void> _writeData() async {
     setState(() {
-      _isRunning = true;
+      _isWritingData = true;
     });
 
-    _addLog('\n🚀 TEST FOCUS: LAZYBOX DISK REOPENING TIME\n');
+    _addLog('\n📝 WRITING DATA: Creating LazyBoxes with test data...\n');
 
     try {
       // Use real device/emulator directory
@@ -59,14 +61,48 @@ class _HiveLazyBoxTestAppState extends State<HiveLazyBoxTestApp> {
       _addLog('📱 Device: ${Platform.operatingSystem}');
       _addLog('📁 Directory: $_testDir\n');
 
-      // Run all the tests
-      await _testLazyBoxOpenTime(0);
-      await _testLazyBoxOpenTime(1000);
-      await _testLazyBoxOpenTime(10000);
-      await _testLazyBoxOpenTime(20000);
-      await _testLazyBoxOpenTime(30000);
-      await _testLazyBoxOpenTime(40000);
-      await _testLazyBoxOpenTime(50000);
+      // Write data for all test cases (without measuring read time)
+      await _writeLazyBoxData(0);
+      await _writeLazyBoxData(1000);
+      await _writeLazyBoxData(10000);
+      await _writeLazyBoxData(20000);
+      await _writeLazyBoxData(30000);
+      await _writeLazyBoxData(40000);
+      await _writeLazyBoxData(50000);
+
+      _addLog('\n✅ DATA WRITING COMPLETED');
+      _addLog('📊 All LazyBoxes created and populated on disk');
+      _addLog('🔄 Ready to run read performance tests\n');
+
+      setState(() {
+        _dataWritten = true;
+      });
+    } catch (e) {
+      _addLog('❌ Error during data writing: $e');
+    } finally {
+      setState(() {
+        _isWritingData = false;
+      });
+    }
+  }
+
+  Future<void> _runReadTests() async {
+    setState(() {
+      _isRunningTests = true;
+      _results.clear(); // Clear previous results
+    });
+
+    _addLog('\n🚀 TEST FOCUS: LAZYBOX DISK REOPENING TIME\n');
+
+    try {
+      // Run all the read tests
+      await _testLazyBoxReadTime(0);
+      await _testLazyBoxReadTime(1000);
+      await _testLazyBoxReadTime(10000);
+      await _testLazyBoxReadTime(20000);
+      await _testLazyBoxReadTime(30000);
+      await _testLazyBoxReadTime(40000);
+      await _testLazyBoxReadTime(50000);
 
       // Print final comparative table
       _printComparativeTable();
@@ -77,7 +113,7 @@ class _HiveLazyBoxTestAppState extends State<HiveLazyBoxTestApp> {
       _addLog('❌ Error during testing: $e');
     } finally {
       setState(() {
-        _isRunning = false;
+        _isRunningTests = false;
       });
     }
   }
@@ -105,8 +141,8 @@ class _HiveLazyBoxTestAppState extends State<HiveLazyBoxTestApp> {
     return 'Test value $index - performance data for LazyBox on device';
   }
 
-  // Test function focused only on opening time
-  Future<int> _testLazyBoxOpenTime(int entryCount) async {
+  // Write LazyBox data without measuring read time
+  Future<void> _writeLazyBoxData(int entryCount) async {
     final lazyBoxName = 'test_open_time_$entryCount';
 
     // Clear existing box
@@ -142,6 +178,11 @@ class _HiveLazyBoxTestAppState extends State<HiveLazyBoxTestApp> {
       await lazyBox.close();
       _addLog('✅ Empty LazyBox created and CLOSED on disk');
     }
+  }
+
+  // Test function focused only on reading/reopening time
+  Future<int> _testLazyBoxReadTime(int entryCount) async {
+    final lazyBoxName = 'test_open_time_$entryCount';
 
     // MEASURE ONLY THE REOPENING TIME OF EXISTING LAZYBOX FROM DISK
     _addLog(
@@ -155,13 +196,6 @@ class _HiveLazyBoxTestAppState extends State<HiveLazyBoxTestApp> {
     _addLog('   ✅ Reopening from disk: ${openTime}ms');
     _addLog('   📊 Entries loaded: ${lazyBox.keys.length}');
     await lazyBox.close();
-
-    // Clean up
-    try {
-      await Hive.deleteBoxFromDisk(lazyBoxName);
-    } catch (e) {
-      _addLog('⚠️  Error cleaning up: $e');
-    }
 
     _results.add({'entries': entryCount, 'time': openTime});
     _addLog('📈 RESULT: ${openTime}ms to reopen from disk\n');
@@ -224,14 +258,69 @@ class _HiveLazyBoxTestAppState extends State<HiveLazyBoxTestApp> {
           title: const Text('Hive LazyBox Performance Test'),
           backgroundColor: Theme.of(context).colorScheme.inversePrimary,
         ),
-        body: _isRunning
+        body: _isWritingData
             ? const Center(
                 child: Column(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
                     CircularProgressIndicator(),
                     SizedBox(height: 16),
-                    Text('Running performance tests...'),
+                    Text('Writing test data to disk...'),
+                    SizedBox(height: 8),
+                    Text(
+                      'This may take a few minutes',
+                      style: TextStyle(color: Colors.grey, fontSize: 12),
+                    ),
+                  ],
+                ),
+              )
+            : _dataWritten && !_isRunningTests && _results.isEmpty
+            ? Center(
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    const Icon(
+                      Icons.check_circle,
+                      size: 64,
+                      color: Colors.green,
+                    ),
+                    const SizedBox(height: 16),
+                    const Text(
+                      'Data Writing Complete!',
+                      style: TextStyle(
+                        fontSize: 20,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    const Text(
+                      'All LazyBoxes have been created and populated.',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(color: Colors.grey),
+                    ),
+                    const SizedBox(height: 32),
+                    ElevatedButton.icon(
+                      onPressed: _runReadTests,
+                      icon: const Icon(Icons.play_arrow),
+                      label: const Text('Run Read Performance Tests'),
+                      style: ElevatedButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 24,
+                          vertical: 12,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              )
+            : _isRunningTests
+            ? const Center(
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    CircularProgressIndicator(),
+                    SizedBox(height: 16),
+                    Text('Running read performance tests...'),
                   ],
                 ),
               )
